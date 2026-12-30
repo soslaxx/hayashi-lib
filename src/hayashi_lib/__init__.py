@@ -2,6 +2,7 @@
 
 from . import filters
 from .bot import BotAPITransport, Upload
+from .business import BusinessAccount
 from .client import Client
 from .contracts import MemoryStorage, Payload, Storage, Transport
 from .errors import (
@@ -22,6 +23,7 @@ from .session import MTProtoTransport
 __version__ = "0.1.0"
 __all__ = [
     "BotAPITransport",
+    "BusinessAccount",
     "BusinessConnection",
     "CallbackQuery",
     "Capabilities",

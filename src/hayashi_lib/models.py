@@ -30,16 +30,20 @@ class BusinessConnection:
     @classmethod
     def parse(cls, raw: Payload) -> BusinessConnection:
         """Read the modern BusinessBotRights object and fail closed."""
-        owner = raw.get("user", {}).get("id")
+        if not isinstance(raw, dict) or not isinstance(raw.get("user"), dict):
+            raise ConnectionInvalid("Malformed business connection")
+        owner = raw["user"].get("id")
+        grants = raw.get("rights", {})
         connection = raw.get("id")
         if (
             type(owner) is not int
             or owner <= 0
             or not isinstance(connection, str)
             or not connection
+            or not isinstance(grants, dict)
         ):
             raise ConnectionInvalid("Malformed business connection")
-        rights = frozenset(k for k, v in (raw.get("rights") or {}).items() if v is True)
+        rights = frozenset(k for k, v in grants.items() if v is True)
         return cls(connection, owner, raw.get("is_enabled") is True, rights)
 
     @property
@@ -53,6 +57,14 @@ class BusinessConnection:
             raise ConnectionInvalid("Business connection disabled or owner changed")
         if right not in self.rights:
             raise PermissionDenied(f"Missing business permission: {right}")
+
+
+async def _fetch_connection(client: Client, connection_id: str) -> BusinessConnection:
+    raw = await client.call("getBusinessConnection", business_connection_id=connection_id)
+    conn = BusinessConnection.parse(raw)
+    if conn.id != connection_id:
+        raise ConnectionInvalid("Telegram returned a different connection")
+    return conn
 
 
 @dataclass(frozen=True, slots=True)

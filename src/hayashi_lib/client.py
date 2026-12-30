@@ -11,9 +11,16 @@ from typing import Any, TypeVar
 
 from .bot import DOWNLOAD_LIMIT, BotAPITransport, Upload
 from .contracts import Payload, Storage, Transport
-from .errors import CapabilityUnavailable, ConnectionInvalid, PermissionDenied, SessionRequired
+from .errors import CapabilityUnavailable, PermissionDenied, SessionRequired
 from .filters import Filter
-from .models import BusinessConnection, CallbackQuery, Capabilities, Event, Message
+from .models import (
+    BusinessConnection,
+    CallbackQuery,
+    Capabilities,
+    Event,
+    Message,
+    _fetch_connection,
+)
 from .routing import SeenMessages, multiplex
 from .session import MTProtoTransport
 
@@ -107,11 +114,7 @@ class Client:
 
     async def get_business_connection(self, connection_id: str) -> BusinessConnection:
         """Resolve the current owner and rights without stale cache fallback."""
-        raw = await self.call("getBusinessConnection", business_connection_id=connection_id)
-        conn = BusinessConnection.parse(raw)
-        if conn.id != connection_id:
-            raise ConnectionInvalid("Telegram returned a different connection")
-        return conn
+        return await _fetch_connection(self, connection_id)
 
     async def send_message(self, chat_id: int, text: str, **kwargs: Any) -> Payload:
         """Send via Bot API with optional business_connection_id."""

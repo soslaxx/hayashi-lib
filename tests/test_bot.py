@@ -10,6 +10,7 @@ from aiohttp.test_utils import TestServer
 
 from hayashi_lib import (
     BotAPITransport,
+    BusinessAccount,
     Client,
     ConnectionInvalid,
     FileTooLarge,
@@ -77,6 +78,39 @@ async def test_multipart_and_redirects(api):
     assert json.loads(calls[1][1]["reply_markup"]) == {"inline_keyboard": []}
     assert calls[2][1]["document"] == ("readme.txt", b"text")
     assert calls[3][1]["document"] == ("document", b"raw")
+
+
+@pytest.mark.parametrize(
+    ("method", "field", "kind", "right"),
+    [
+        ("setBusinessAccountProfilePhoto", "photo", "static", "can_edit_profile_photo"),
+        ("postStory", "content", "photo", "can_manage_stories"),
+        ("editStory", "content", "photo", "can_manage_stories"),
+    ],
+)
+async def test_business_upload_over_http(api, method, field, kind, right):
+    calls, replies = api
+    replies.extend(
+        [
+            {"id": "abc", "user": {"id": 9}, "is_enabled": True, "rights": {right: True}},
+            {"id": 100},
+        ]
+    )
+    async with Client(bot_token="test") as client:
+        account = BusinessAccount(client, "abc", 9)
+        params = {field: {"type": kind, "photo": Upload(b"image", "img.jpg")}}
+        if method == "postStory":
+            params["active_period"] = 86400
+        elif method == "editStory":
+            params["story_id"] = 100
+        assert await account.perform(method, **params) == {"id": 100}
+    assert calls[0] == ("/bottest/getBusinessConnection", {"business_connection_id": "abc"})
+    path, fields = calls[1]
+    assert path == f"/bottest/{method}"
+    assert fields["business_connection_id"] == "abc"
+    obj = json.loads(fields[field])
+    assert obj["type"] == kind and obj["photo"].startswith("attach://")
+    assert fields[obj["photo"].removeprefix("attach://")] == ("img.jpg", b"image")
 
 
 async def test_download_size_and_path_checks(api):
