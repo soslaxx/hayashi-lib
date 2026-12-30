@@ -28,10 +28,12 @@ from hayashi_lib import Client, Message, filters
 app = Client(bot_token=os.environ["BOT_TOKEN"])
 owner = int(os.environ["OWNER_ID"])
 
+
 @app.on_business_message(filters.outgoing, filters.command("ping", prefixes="."))
 async def ping(client: Client, message: Message) -> None:
     if message.sender_id == owner:
         await message.reply("pong!")
+
 
 if __name__ == "__main__":
     app.run()
