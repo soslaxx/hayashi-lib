@@ -128,6 +128,34 @@ async def test_changed_rights_and_owner():
         BusinessConnection.parse({"id": "100", "user": {}})
 
 
+async def test_media_adapters_keep_connection_and_reply_scope():
+    bot = Bot()
+    app = Client(transport=bot)
+    msg = Message(app, message(sender=200), await app.get_business_connection("100"))
+    await msg.reply_photo(b"photo", "caption")
+    await msg.reply_video("id")
+    await msg.reply_voice("id")
+    await msg.reply_video_note("id")
+    await msg.reply_dice()
+    assert [method for method, _ in bot.calls] == [
+        "sendPhoto",
+        "sendVideo",
+        "sendVoice",
+        "sendVideoNote",
+        "sendDice",
+    ]
+    for _, sent in bot.calls:
+        assert sent["chat_id"] == 200 and sent["business_connection_id"] == "100"
+        assert sent["reply_parameters"]["message_id"] == 1
+    with pytest.raises(PermissionDenied):
+        await msg.mark_read()
+    bot.connections["100"] = connected(rights={"can_read_messages": True})
+    await msg.mark_read()
+    assert bot.calls[-1][0] == "readBusinessMessage"
+    with pytest.raises(PermissionDenied):
+        await msg.reply_photo("x", business_connection_id="101")
+
+
 async def test_media_replies_and_deletion():
     bot = Bot()
     app = Client(transport=bot)

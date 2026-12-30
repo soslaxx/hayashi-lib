@@ -98,6 +98,7 @@ class Message:
     raw: Payload = field(repr=False)
     connection: BusinessConnection | None = None
     via_session: bool = False
+    _generated: bool = False
 
     @property
     def id(self) -> int:
@@ -129,7 +130,7 @@ class Message:
     @property
     def out(self) -> bool:
         """True only for a manually authored outgoing account message."""
-        if any(
+        if self._generated or any(
             self.raw.get(k)
             for k in ("sender_business_bot", "via_bot", "forward_origin", "is_automatic_forward")
         ):
@@ -169,7 +170,6 @@ class Message:
                 "chat": self.raw["chat"],
                 "text": text,
                 "from": {"id": self._client.session_owner},
-                "via_bot": True,
             }
         else:
             params = await self._authorize()
@@ -180,7 +180,7 @@ class Message:
             raw = await self._client.call(
                 "sendMessage", chat_id=self.chat_id, text=text, **params, **kwargs
             )
-        return Message(self._client, raw, self.connection, self.via_session)
+        return Message(self._client, raw, self.connection, self.via_session, True)
 
     async def answer(self, text: str, **kwargs: Any) -> Message:
         """Send to this chat using its original transport."""
@@ -191,6 +191,50 @@ class Message:
     async def reply(self, text: str, **kwargs: Any) -> Message:
         """Quote this message on its original transport."""
         return await self._send(text, self.id, **kwargs)
+
+    async def _reply_media(self, method: str, **kwargs: Any) -> Message:
+        if self.via_session:
+            raise CapabilityUnavailable("Session messages support plain text only")
+        if "business_connection_id" in kwargs or "reply_parameters" in kwargs:
+            raise PermissionDenied("Message routing cannot be overridden")
+        params = await self._authorize()
+        raw = await self._client.call(
+            method,
+            chat_id=self.chat_id,
+            reply_parameters={"message_id": self.id},
+            **params,
+            **kwargs,
+        )
+        return Message(self._client, raw, self.connection, _generated=True)
+
+    async def reply_photo(self, photo: bytes | str, caption: str = "", **kwargs: Any) -> Message:
+        """Reply with a photograph."""
+        return await self._reply_media("sendPhoto", photo=photo, caption=caption, **kwargs)
+
+    async def reply_video(self, video: bytes | str, caption: str = "", **kwargs: Any) -> Message:
+        """Reply with a video."""
+        return await self._reply_media("sendVideo", video=video, caption=caption, **kwargs)
+
+    async def reply_voice(self, voice: bytes | str, caption: str = "", **kwargs: Any) -> Message:
+        """Reply with a voice note."""
+        return await self._reply_media("sendVoice", voice=voice, caption=caption, **kwargs)
+
+    async def reply_video_note(self, video_note: bytes | str, **kwargs: Any) -> Message:
+        """Reply with a round video message."""
+        return await self._reply_media("sendVideoNote", video_note=video_note, **kwargs)
+
+    async def reply_dice(self, emoji: str = "🎲") -> Message:
+        """Reply with a Telegram dice animation."""
+        return await self._reply_media("sendDice", emoji=emoji)
+
+    async def mark_read(self) -> None:
+        """Mark an incoming business message as read if explicitly permitted."""
+        if not self.connection or self.out:
+            raise CapabilityUnavailable("An incoming business message is required")
+        params = await self._authorize("can_read_messages")
+        await self._client.call(
+            "readBusinessMessage", chat_id=self.chat_id, message_id=self.id, **params
+        )
 
     async def edit(self, text: str, **kwargs: Any) -> Message:
         """Edit via Bot API. A rejected edit never silently posts a new message."""
