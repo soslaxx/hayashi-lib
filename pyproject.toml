@@ -1,0 +1,57 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "hayashi-lib"
+version = "0.1.0"
+description = "Typed asyncio client for Telegram Bot API, connected bots and optional MTProto sessions"
+readme = "README.md"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [{name = "Hayashi contributors"}]
+dependencies = ["aiohttp>=3.13.5,<4"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Framework :: AsyncIO",
+    "Programming Language :: Python :: 3 :: Only",
+    "Typing :: Typed",
+]
+
+[project.optional-dependencies]
+session = ["Telethon>=1.43,<2"]
+dev = ["pytest>=8", "pytest-asyncio>=1", "pytest-cov>=6", "mypy>=1.15", "ruff>=0.11", "build>=1.2", "twine>=6"]
+
+[project.urls]
+Source = "https://github.com/soslaxx/hayashi-lib"
+Documentation = "https://github.com/soslaxx/hayashi-docs"
+Issues = "https://github.com/soslaxx/hayashi-lib/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hayashi_lib"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/", "tests/", "examples/", "docs/", "README.md", "LICENSE", "CHANGELOG.md", "pyproject.toml"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+filterwarnings = ["error::ResourceWarning"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["src", "examples"]
+
+[[tool.mypy.overrides]]
+module = ["telethon.*"]
+ignore_missing_imports = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC"]
+ignore = ["E501"]
