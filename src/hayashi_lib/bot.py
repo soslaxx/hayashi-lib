@@ -57,7 +57,10 @@ def _result(method: str, data: Payload, status: int) -> Any:
         raise RetryAfter(max(1, int(data.get("parameters", {}).get("retry_after", 1))))
     if code >= 500 or status >= 500:
         raise TransportError("Telegram service unavailable")
-    if "business_connection_invalid" in description or "business connection not found" in description:
+    if (
+        "business_connection_invalid" in description
+        or "business connection not found" in description
+    ):
         raise ConnectionInvalid("Telegram rejected the business connection")
     if code == 403 or "not enough rights" in description:
         raise PermissionDenied("Telegram denied this operation")
@@ -162,7 +165,9 @@ class BotAPITransport:
             while not self._closed.is_set():
                 try:
                     batch = await self.call(
-                        "getUpdates", offset=offset, timeout=self._timeout,
+                        "getUpdates",
+                        offset=offset,
+                        timeout=self._timeout,
                         allowed_updates=list(self._updates),
                     )
                 except (TransportError, RetryAfter) as exc:

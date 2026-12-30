@@ -1,5 +1,6 @@
 """Errors deliberately exclude request URLs, tokens, message bodies and raw RPC text."""
 
+
 class HayashiError(Exception):
     """Base for Telegram, transport and policy errors."""
 
