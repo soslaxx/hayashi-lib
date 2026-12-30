@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from hayashi_lib import Client
+from hayashi_lib import BusinessAccount, Client
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -54,3 +54,25 @@ async def test_offline(capsys):
     module = runpy.run_path(str(ROOT / "examples" / "offline.py"))
     await module["main"]()
     assert capsys.readouterr().out == "hayashi\n"
+
+
+async def test_profile_and_story_examples():
+    doc = (ROOT / "docs" / "API.md").read_text(encoding="utf-8")
+    snippet = doc.split("## BusinessAccount")[1].split("```python")[1].split("```")[0]
+    scope = {}
+    exec(compile(snippet, "API.md", "exec"), scope)
+    bot = AsyncMock()
+    link = {
+        "id": "a",
+        "user": {"id": 100},
+        "is_enabled": True,
+        "rights": {"can_edit_profile_photo": True, "can_manage_stories": True},
+    }
+    bot.call.side_effect = [link, True, link, {"id": 7}]
+    async with Client(transport=bot) as client:
+        account = BusinessAccount(client, "a", 100)
+        await scope["change_photo"](account, b"photo")
+        await scope["publish_story"](account, b"story")
+    assert bot.call.await_args_list[1].args == ("setBusinessAccountProfilePhoto",)
+    assert bot.call.await_args_list[3].args == ("postStory",)
+    assert bot.call.await_args_list[3].kwargs["image"].data == b"story"

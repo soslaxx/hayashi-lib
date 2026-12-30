@@ -20,6 +20,48 @@ The supported import path is `hayashi_lib`. All networking methods are coroutine
 | `await send_file(chat_id, file, caption="", **kwargs)` | Send a document. Upload(data, filename) sets an explicit file name. |
 | `await download(file_id, max_bytes=20971520)` | Bounded getFile download returning bytes. Both metadata and streamed byte count are checked. |
 
+## BusinessAccount
+
+Create `account = BusinessAccount(client, connection_id, owner_id)` using an independently authenticated owner ID. Each `await account.perform(method, **params)` retrieves the [connection](https://core.telegram.org/bots/api#getbusinessconnection), verifies its ID, enabled state, owner and current [BusinessBotRights](https://core.telegram.org/bots/api#businessbotrights), then returns the raw Bot API result. The call stays on the bot transport. Pass Telegram's exact method name and keyword parameters, omitting `business_connection_id`. Inline message IDs are rejected.
+
+| Method or action | Required grant |
+| --- | --- |
+| Send or edit messages, send chat actions, stop polls, pin or unpin a message | `can_reply` and a positive private `chat_id`. Requiring the reply grant for pins is a library precaution. Telegram checks chat access and time limits. |
+| `readBusinessMessage` | `can_read_messages` and a positive private `chat_id` |
+| `deleteBusinessMessages` | `can_delete_all_messages` or `can_delete_sent_messages`. With only the second grant Telegram checks whether this bot sent the messages. |
+| `setBusinessAccountName`, `setBusinessAccountUsername`, `setBusinessAccountBio` | `can_edit_name`, `can_edit_username`, `can_edit_bio` respectively |
+| `setBusinessAccountProfilePhoto`, `removeBusinessAccountProfilePhoto` | `can_edit_profile_photo` |
+| `postStory`, `editStory`, `deleteStory`, `repostStory` | `can_manage_stories`. Reposts require a second authorized `source_account=BusinessAccount(...)` on the same client with this grant and an owner matching `from_chat_id`. |
+| `setBusinessAccountGiftSettings` | `can_change_gift_settings` |
+| `getBusinessAccountGifts`, `getBusinessAccountStarBalance` | `can_view_gifts_and_stars` |
+| `convertGiftToStars`, `deleteBusinessAccountGift` | `can_convert_gifts_to_stars` |
+| `transferGift`, `upgradeGift` | `can_transfer_and_upgrade_gifts` plus `can_transfer_stars` for a positive `star_count` |
+| `transferBusinessAccountStars` | `can_transfer_stars`. [The destination is the bot's own balance](https://core.telegram.org/bots/api#transferbusinessaccountstars). |
+
+Confirm each change with the owner in your application, including the exact recipient, gift and Star amount for paid actions. Keep the client and connection IDs inside the trusted component. Telegram may reject a request after a successful local check. Do not retry an ambiguous financial operation automatically.
+
+Nested `Upload` objects are replaced by `attach://` references and uploaded as separate multipart fields. Explicit references to named uploads are supported too. Use a fresh JPG for a [static profile photo](https://core.telegram.org/bots/api#inputprofilephotostatic) and a 1080 × 1920 image of at most 10 MB for a [photo story](https://core.telegram.org/bots/api#inputstorycontentphoto).
+
+```python
+from hayashi_lib import BusinessAccount, Upload
+
+
+async def change_photo(account: BusinessAccount, jpeg: bytes) -> None:
+    await account.perform(
+        "setBusinessAccountProfilePhoto",
+        photo={"type": "static", "photo": Upload(jpeg, "profile.jpg")},
+    )
+
+
+async def publish_story(account: BusinessAccount, jpeg: bytes) -> None:
+    await account.perform(
+        "postStory",
+        content={"type": "photo", "photo": "attach://image"},
+        image=Upload(jpeg, "story.jpg"),
+        active_period=86400,
+    )
+```
+
 ## Events
 
 - `@app.on_message(*predicates)` handles direct Bot API messages and explicitly enabled session messages. `@app.on_business_message(*predicates)` handles new connected-account messages. Handlers receive `(client, message)`.
