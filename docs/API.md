@@ -14,8 +14,11 @@ The supported import path is `hayashi_lib`. All networking methods are coroutine
 | `updates()` | Async iterator of raw update dictionaries. No application-level filtering or deduplication. Use a single consumer. |
 | `await dispatch(update)` | Route one trusted update through the registered middleware, filters and handlers. Validate webhooks first. |
 | `await call(method, **params)` | Privileged raw Bot API call. Returns the result object. Telegram enforces actual rights. |
+| `await get_me()` | Return the bot account through Bot API getMe. |
 | `await get_business_connection(connection_id)` | Fetch a fresh BusinessConnection(id, owner_id, is_enabled, rights). The property can_reply reflects the account-level grant. Use require(right, owner_id) to reject disabled or mismatched connections. |
 | `await send_message(chat_id, text, **kwargs)` | Bot API sendMessage with optional business_connection_id. Returns a Telegram message dictionary. |
+| `await edit_message(chat_id, message_id, text, **kwargs)` | Bot API editMessageText. With business_connection_id it requires can_reply and a positive private chat ID. |
+| `await delete_message(chat_id, message_id, **kwargs)` | Delete one Bot API message. With business_connection_id it requires can_delete_all_messages or can_delete_sent_messages; Telegram still verifies authorship. |
 | `await send_photo(chat_id, photo, caption="", **kwargs)` | Accept bytes, Upload, a Telegram file ID or a URL. |
 | `await send_file(chat_id, file, caption="", **kwargs)` | Send a document. Upload(data, filename) sets an explicit file name. |
 | `await download(file_id, max_bytes=20971520)` | Bounded getFile download returning bytes. Both metadata and streamed byte count are checked. |
@@ -64,11 +67,12 @@ async def publish_story(account: BusinessAccount, jpeg: bytes) -> None:
 
 ## Events
 
-- `@app.on_message(*predicates)` handles direct Bot API messages and explicitly enabled session messages. `@app.on_business_message(*predicates)` handles new connected-account messages. Handlers receive `(client, message)`.
-- `filters.command(name, prefixes="/")` matches the entire first token, ignoring case. A string is one prefix. Supply a tuple for multiple prefixes. `filters.private` and `filters.outgoing` are synchronous predicates. The outgoing filter requires account identity and excludes forwarded and bot-generated messages. It does not check your application's allowlist.
+- `@app.on_message(*predicates)` handles direct Bot API messages and explicitly enabled session messages. `@app.on_business_message(*predicates)` handles new connected-account messages. `@app.on_edited_message(*predicates)` and `@app.on_edited_business_message(*predicates)` handle edited updates; `message.edited` is true for them. Handlers receive `(client, message)`.
+- `@app.on_deleted_business_messages()` receives `(client, event)` with `DeletedMessages`: `chat_id`, `message_ids`, `deleted_ids`, `business_connection_id`, `connection` and `raw`. Only enabled private business chats are dispatched; the raw `on_event("deleted_business_messages")` form still receives the original dictionary.
+- Filters are synchronous predicates: `filters.command(name, prefixes="/")` matches the entire first token ignoring case (a string is one prefix; pass a tuple for several); `filters.text(fragment, case_sensitive=True)` matches a non-empty substring in text or caption; `filters.regex(pattern, flags=0)` searches text or caption; `filters.chat(*ids)` and `filters.sender(*ids)` match exact integer IDs; `filters.incoming`, `filters.outgoing`, `filters.private` and `filters.business` classify the message. The outgoing filter requires account identity and excludes forwarded and bot-generated messages. Filters do not check your application's allowlist.
 - `@app.on_callback_query()` receives `(client, query)`. Check `query.sender_id`, validate `query.data` and call `await query.answer(text="", show_alert=False)`. Original fields are in `query.raw`.
 - `@app.on_event(name)` receives the raw inner dictionary after message checks and middleware. Examples include business_connection, edited_business_message, deleted_business_messages and inline_query.
-- `@app.middleware` takes `(client, event, call_next)`. The event is a Message, CallbackQuery or dictionary. Return immediately to stop dispatch, or await call_next() once. Registered typed handlers execute before raw handlers in registration order. Handlers with multiple filters require all filters to pass.
+- `@app.middleware` takes `(client, event, call_next)`. The event is a Message, CallbackQuery, DeletedMessages or dictionary. Return immediately to stop dispatch, or await call_next() once. Registered typed handlers execute before raw handlers in registration order. Handlers with multiple filters require all filters to pass.
 
 See [buttons.py](../examples/buttons.py) for middleware and callbacks, [ping.py](../examples/ping.py) for both message types, and [offline.py](../examples/offline.py) for local dispatch.
 

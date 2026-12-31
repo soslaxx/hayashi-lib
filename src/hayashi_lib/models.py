@@ -111,6 +111,7 @@ class Message:
     connection: BusinessConnection | None = None
     via_session: bool = False
     _generated: bool = False
+    edited: bool = False
 
     @property
     def id(self) -> int:
@@ -309,4 +310,29 @@ class Message:
         return await self._client.download(media["file_id"], max_bytes=max_bytes)
 
 
-Event = Message | CallbackQuery | Payload
+@dataclass(frozen=True, slots=True)
+class DeletedMessages:
+    """Business messages removed from a connected chat."""
+
+    _client: Client = field(repr=False)
+    raw: Payload = field(repr=False)
+    connection: BusinessConnection | None = None
+
+    @property
+    def business_connection_id(self) -> str | None:
+        return self.connection.id if self.connection else None
+
+    @property
+    def chat_id(self) -> int:
+        return int(self.raw["chat"]["id"])
+
+    @property
+    def message_ids(self) -> tuple[int, ...]:
+        return tuple(int(item) for item in self.raw.get("message_ids", ()))
+
+    @property
+    def deleted_ids(self) -> tuple[int, ...]:
+        return self.message_ids
+
+
+Event = Message | CallbackQuery | DeletedMessages | Payload

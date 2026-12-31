@@ -1,6 +1,7 @@
 """Reproducible routing and permission tests with deterministic transports."""
 
 import asyncio
+import re
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -12,6 +13,7 @@ from hayashi_lib import (
     CapabilityUnavailable,
     Client,
     ConnectionInvalid,
+    DeletedMessages,
     Message,
     MessageEditUnavailable,
     PermissionDenied,
@@ -227,6 +229,105 @@ async def test_middleware_callbacks_and_raw_events():
     assert [item[0] for item in bot.calls] == ["sendMessage", "answerCallbackQuery"]
     assert bot.calls[-1][1]["show_alert"]
     assert len(observed) == 3
+
+
+async def test_typed_edited_and_deleted_events():
+    bot = Bot()
+    app = Client(transport=bot)
+    seen = []
+
+    @app.on_edited_message(filters.text(".ping"))
+    async def edited_direct(client, msg):
+        seen.append(("direct", msg.id, msg.edited, msg.text))
+
+    @app.on_edited_business_message(filters.business, filters.chat(200))
+    async def edited_business(client, msg):
+        seen.append(("business", msg.id, msg.edited, msg.business_connection_id))
+
+    @app.on_deleted_business_messages()
+    async def deleted(client, event):
+        assert isinstance(event, DeletedMessages)
+        seen.append(
+            (
+                "deleted",
+                event.chat_id,
+                event.message_ids,
+                event.deleted_ids,
+                event.business_connection_id,
+            )
+        )
+
+    await app.dispatch({"edited_message": message(1)})
+    await app.dispatch({"edited_business_message": message(2, business_connection_id="100")})
+    await app.dispatch(
+        {
+            "deleted_business_messages": {
+                "business_connection_id": "100",
+                "chat": {"id": 200, "type": "private"},
+                "message_ids": [2, 3],
+            }
+        }
+    )
+    await app.dispatch(
+        {
+            "deleted_business_messages": {
+                "business_connection_id": "100",
+                "chat": {"id": -100, "type": "supergroup"},
+                "message_ids": [4],
+            }
+        }
+    )
+    assert seen == [
+        ("direct", 1, True, ".ping arg"),
+        ("business", 2, True, "100"),
+        ("deleted", 200, (2, 3), (2, 3), "100"),
+    ]
+
+
+async def test_filters_and_client_message_helpers():
+    bot = Bot()
+    app = Client(transport=bot)
+    conn = await app.get_business_connection("100")
+    msg = Message(app, message(text="Hello World", sender=100, chat=200), conn)
+    direct = Message(app, message(text="hello there", sender=101, chat=201))
+    assert filters.incoming(direct) and not filters.incoming(msg)
+    assert filters.business(msg) and not filters.business(direct)
+    assert filters.text("World")(msg) and not filters.text("world")(msg)
+    assert filters.text("world", case_sensitive=False)(msg)
+    assert filters.regex(r"hello\s+world", re.IGNORECASE)(msg)
+    assert filters.regex(re.compile("^hello"))(direct)
+    assert filters.chat(200)(msg) and not filters.chat(201)(msg)
+    assert filters.sender(100)(msg) and not filters.sender(101)(msg)
+    for bad in (
+        lambda: filters.text(""),
+        lambda: filters.regex(1),
+        lambda: filters.chat(),
+        lambda: filters.chat(True),
+        lambda: filters.sender("1"),
+    ):
+        with pytest.raises((ValueError, TypeError)):
+            bad()
+    await app.edit_message(200, 1, "new", business_connection_id=conn.id)
+    assert bot.calls[-1] == (
+        "editMessageText",
+        {"chat_id": 200, "message_id": 1, "text": "new", "business_connection_id": "100"},
+    )
+    bot.connections["100"] = connected(rights={"can_reply": True, "can_delete_all_messages": True})
+    await app.delete_message(200, 1, business_connection_id=conn.id)
+    assert bot.calls[-1] == (
+        "deleteBusinessMessages",
+        {"business_connection_id": "100", "message_ids": [1]},
+    )
+    await app.delete_message(200, 1)
+    assert bot.calls[-1] == ("deleteMessage", {"chat_id": 200, "message_id": 1})
+    bot.connections["100"] = connected(rights={})
+    with pytest.raises(PermissionDenied):
+        await app.edit_message(200, 1, "no", business_connection_id=conn.id)
+    with pytest.raises(PermissionDenied):
+        await app.delete_message(200, 1, business_connection_id=conn.id)
+    with pytest.raises(PermissionDenied):
+        await app.delete_message(-100, 1, business_connection_id=conn.id)
+    assert await app.get_me() == {"id": 88}
 
 
 async def test_cannot_invoke_continuation_twice():

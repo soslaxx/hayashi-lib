@@ -17,7 +17,7 @@ from .errors import (
     TelegramError,
     TransportError,
 )
-from .models import BusinessConnection, CallbackQuery, Capabilities, Event, Message
+from .models import BusinessConnection, CallbackQuery, Capabilities, DeletedMessages, Event, Message
 from .session import MTProtoTransport
 
 __version__ = "0.1.0"
@@ -30,6 +30,7 @@ __all__ = [
     "CapabilityUnavailable",
     "Client",
     "ConnectionInvalid",
+    "DeletedMessages",
     "Event",
     "FileTooLarge",
     "HayashiError",

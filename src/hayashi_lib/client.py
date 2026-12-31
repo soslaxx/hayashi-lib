@@ -17,6 +17,7 @@ from .models import (
     BusinessConnection,
     CallbackQuery,
     Capabilities,
+    DeletedMessages,
     Event,
     Message,
     _fetch_connection,
@@ -26,6 +27,7 @@ from .session import MTProtoTransport
 
 MessageHandler = Callable[["Client", Message], Awaitable[None]]
 CallbackHandler = Callable[["Client", CallbackQuery], Awaitable[None]]
+DeletedHandler = Callable[["Client", DeletedMessages], Awaitable[None]]
 RawHandler = Callable[["Client", Payload], Awaitable[None]]
 Middleware = Callable[["Client", Event, Callable[[], Awaitable[None]]], Awaitable[None]]
 _Handler = TypeVar("_Handler", bound=Callable[..., Awaitable[None]])
@@ -112,6 +114,11 @@ class Client:
         """Low-level Bot API escape hatch. Treat raw calls as privileged."""
         return await self._require_bot().call(method, **params)
 
+    async def get_me(self) -> Payload:
+        """Return the bot account through Bot API getMe."""
+        result: Payload = await self.call("getMe")
+        return result
+
     async def get_business_connection(self, connection_id: str) -> BusinessConnection:
         """Resolve the current owner and rights without stale cache fallback."""
         return await _fetch_connection(self, connection_id)
@@ -119,6 +126,34 @@ class Client:
     async def send_message(self, chat_id: int, text: str, **kwargs: Any) -> Payload:
         """Send via Bot API with optional business_connection_id."""
         return await self._send("sendMessage", chat_id, text=text, **kwargs)
+
+    async def edit_message(
+        self, chat_id: int, message_id: int, text: str, **kwargs: Any
+    ) -> Payload:
+        """Edit a Bot API message, enforcing business reply rights when supplied."""
+        return await self._send(
+            "editMessageText", chat_id, message_id=message_id, text=text, **kwargs
+        )
+
+    async def delete_message(self, chat_id: int, message_id: int, **kwargs: Any) -> Payload:
+        """Delete a Bot API message, checking business delete rights when supplied."""
+        connection = kwargs.pop("business_connection_id", None)
+        if kwargs:
+            raise PermissionDenied("Message routing cannot be overridden")
+        if connection:
+            if chat_id <= 0:
+                raise PermissionDenied("Connected bot operations require a private chat")
+            conn = await self.get_business_connection(connection)
+            if not ({"can_delete_all_messages", "can_delete_sent_messages"} & conn.rights):
+                conn.require("can_delete_all_messages")
+            result: Payload = await self.call(
+                "deleteBusinessMessages",
+                business_connection_id=connection,
+                message_ids=[message_id],
+            )
+            return result
+        deleted: Payload = await self.call("deleteMessage", chat_id=chat_id, message_id=message_id)
+        return deleted
 
     async def _send(self, method: str, chat_id: int, **kwargs: Any) -> Payload:
         if connection := kwargs.get("business_connection_id"):
@@ -163,6 +198,20 @@ class Client:
     ) -> Callable[[MessageHandler], MessageHandler]:
         """Handle new connected-account messages, excluding bot echoes."""
         return self._register("business_message", predicates)
+
+    def on_edited_message(self, *predicates: Filter) -> Callable[[MessageHandler], MessageHandler]:
+        """Handle edited direct Bot API messages."""
+        return self._register("edited_message", predicates)
+
+    def on_edited_business_message(
+        self, *predicates: Filter
+    ) -> Callable[[MessageHandler], MessageHandler]:
+        """Handle edited connected-account messages, excluding bot echoes."""
+        return self._register("edited_business_message", predicates)
+
+    def on_deleted_business_messages(self) -> Callable[[DeletedHandler], DeletedHandler]:
+        """Handle removals from an enabled connected chat."""
+        return self._register("deleted_business_messages")
 
     def on_callback_query(self) -> Callable[[CallbackHandler], CallbackHandler]:
         """Handle callback queries from inline keyboards."""
@@ -230,10 +279,19 @@ class Client:
                         return
                 elif raw.get("business_connection_id"):
                     return
-                event = Message(self, raw, conn, via_session)
-                if event.out and event.sender_id is not None and not name.startswith("edited"):
+                event = Message(self, raw, conn, via_session, edited=name.startswith("edited"))
+                if event.out and event.sender_id is not None and not event.edited:
                     if self._seen.duplicate(event.sender_id, event.chat_id, event.id):
                         return
+            elif name == "deleted_business_messages" and name in self._routes:
+                if raw.get("chat", {}).get("type") != "private" or not raw.get(
+                    "business_connection_id"
+                ):
+                    return
+                conn = await self.get_business_connection(raw["business_connection_id"])
+                if not conn.is_enabled:
+                    return
+                event = DeletedMessages(self, raw, conn)
             elif name == "callback_query":
                 event = CallbackQuery(self, raw)
             await self._invoke(name, event, raw)
